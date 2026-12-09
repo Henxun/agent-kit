@@ -1,0 +1,17 @@
+# 依赖与产物
+node_modules/
+*.log
+
+# 临时与备份
+*.backup-*
+*.tmp
+.tmp/
+
+# 本地私有：密钥、机器专属覆盖
+.env
+.env.local
+*.local.json
+
+# 编辑器
+.vscode/
+.idea/
