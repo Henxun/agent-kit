@@ -6,42 +6,58 @@
 
 ## 布局
 
-按 agent 分目录——payload 格式、配置位置、transcript 结构都不通用，混在一层将来一定分不清哪段代码服务于谁：
+分层的判断标准只有一条：**换一个 agent，这段内容还成立吗**。成立就放顶层，不成立才进 agent 目录。
 
 ```
-claude/       Claude Code 专属
+skills/       自定义 skill —— SKILL.md 是跨 agent 格式，不专属 Claude
+claude/       Claude Code 专有
   statusline/   状态栏：模型 / 上下文占用 / 目录+分支 / 花费
                 statusline.js  实际脚本，被 settings.json 直接调用
                 test.js        离线预览，不用开 Claude 就能看效果
-  skills/       自定义 skill（待填）
-  hooks/        hook 脚本（待填）
-codex/        Codex 专属（待填；注意它读 config.toml 而非 JSON）
+  hooks/        hook 脚本（事件名与退出码约定是 Claude 的 schema）
+codex/        Codex 专有（读 config.toml 而非 JSON）
 install.js    把资产接进对应 agent 的配置
 ```
 
-约定：**仓库是唯一来源**。`install.js` 只把配置里的相关键指向本仓库的文件路径，不往 `~/.claude` 复制副本——改完立即生效，也避免出现两份同名文件各改各的、谁都不知道另一个存在。
+`skills/` 不放 `claude/` 下：Codex、Cursor、Cline 读同一份 SKILL.md，锁进某个宿主目录，别的 agent 想用就只能复制一份，之后两份各改各的。
+
+约定：**仓库是唯一来源**。`install.js` 把配置里的相关键指向本仓库文件、把 skill 链接出去，不复制副本——改完立即生效，也避免两份同名文件各改各的、谁都不知道另一个存在。
 
 ## 装上
 
 ```bash
-node install.js            # 写配置，原文件先备份
-node install.js --dry-run  # 先看要改什么
-node install.js --verify   # 检查是否已接好
-node install.js --status   # 列出探测到的配置目录及其状态
+node install.js                # 接状态栏 + 链接 skills，改动前先备份
+node install.js --dry-run      # 先看要改什么
+node install.js --verify       # 检查是否已接好（有漂移则退出码 1）
+node install.js --status       # 列出探测到的配置目录及其状态
+node install.js --skills-only  # 只处理 skill 链接
+node install.js --config-dir D # 只动 D：不碰另一个配置目录，也不碰共享库
 ```
 
-`install.js` 只动它声明拥有的键，其余配置（env、permissions、别的 hooks）原样保留；写入前带时间戳备份。
+`install.js` 只动它声明拥有的键和 `skills/` 里的链接，其余配置（env、permissions、别的 hooks）原样保留。
+
+### 它会往哪些地方写
+
+| 位置 | 写什么 |
+|---|---|
+| 每个 Claude 配置目录的 `settings.json` | `statusLine` 键，指向本仓库 |
+| 每个 Claude 配置目录的 `skills/` | 每个 skill 一个链接 |
+| `~/.agents/skills/` | 同上——这是本机既有的跨 agent 共享库，Codex 等从这里读 |
+
+链接一律用 junction（Windows 下不需要开发者模式或管理员权限；POSIX 用目录符号链接）。
+
+**目标位置已经存在同名内容时不会覆盖**：如果那是一个真目录或普通文件，脚本报 `CONFLICT` 并原样留着，交给你手工处理。只有当它已经是指向别处的链接时才会重新指向——`unlink` 只删链接本身，删不到内容。
 
 ### 关于多个配置目录
 
-这台机器上 `install.js` 会同时接两处，因为它们是**两个不同的会话环境**，不是重复：
+这台机器上会同时接两处，因为它们是**两个不同的会话环境**，不是重复：
 
 | 目录 | 谁在用 |
 |---|---|
 | `~/.claude` → `D:\tool-data\.claude\` | 本地终端里的 Claude Code |
 | `$CLAUDE_CONFIG_DIR` → `D:\tool-data\.icube-remote-ssh\` | remote-SSH 会话（比如我此刻所在的这个） |
 
-宿主可以用 `CLAUDE_CONFIG_DIR` 把 Claude 指到非默认目录，remote-SSH、容器、多身份切换都会这么干。所以别假设 `~/.claude` 就是唯一入口——只装它的话，换个会话打开就没有状态栏。默认全装；要收窄用 `--config-dir`。
+宿主可以用 `CLAUDE_CONFIG_DIR` 把 Claude 指到非默认目录，remote-SSH、容器、多身份切换都会这么干。**skills 只从当前会话激活的那个目录读**——这一点是实测的：本机 `~/.claude/skills` 里有 `ego-browser`，`$CLAUDE_CONFIG_DIR/skills` 里只有 `orchestration`，而跑在后者的会话列不出前者。所以只接一个目录，换个会话就既没状态栏也没 skill。默认全接；要收窄用 `--config-dir`。
 
 
 ## 状态栏
@@ -81,7 +97,8 @@ node claude/statusline/test.js
 
 ## 待办
 
-- [ ] `claude/skills/`：把常手写的流程沉淀成 skill
+- [ ] `skills/`：把常手写的流程沉淀成 skill（目录空着，install.js 已就绪）
+- [ ] `~/.agents/skills/` 里那 20 个 skill 无版本管理，值得纳进本仓库的挑出来移进来
 - [ ] `claude/hooks/`：原先全局 hooks 全指向已卸载的 Orca，已清空，按需重写
-- [ ] `codex/`：Codex 读 `~/.codex/config.toml`（TOML），需要单独的 writer，不能套用 JSON 那套
+- [ ] `codex/`：Codex 读 `~/.codex/config.toml`（TOML），需要单独的 writer，不能套用 JSON 那套；它的 skills 直接来自共享库，不用另外接
 - [ ] 已知限制：状态栏只在渲染时刷新，停手不动时数字不变
